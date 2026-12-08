@@ -13,6 +13,9 @@ import { batchItem, dictionary } from './schema.js';
 import type { BatchItem } from './schema.js';
 import { asLines, enforceDistinct, fileJson, fileRows } from './documents.js';
 import type { FileRows } from './documents.js';
+import { consultEvent } from './consult-schema.js';
+import { ConsultationDesk } from '../consult/desk.js';
+import type { AnswerRevision } from '../consult/model.js';
 
 interface AuditedInput {
   dictionaryRevision: string;
@@ -147,4 +150,50 @@ export async function explainBatch(path: string, dictionaryPath: string, caseId:
   }
   const packet = collectPacket(report,input.value);
   return JSON.stringify(claim ? readPacket(packet,claim,10) : packet,null,2) + '\n';
+}
+
+/**
+ * 按核对件分组受理咨询事件。同一核对件内事件按文件行号顺序处理，
+ * 允许补充鉴定与用户澄清以任意先后顺序到达。
+ */
+export async function consultBatch(
+  path: string, dictionaryPath: string, eventsPath: string
+): Promise<string> {
+  const dictionaryData = dictionary(await fileJson(dictionaryPath));
+  const data = await audited(path,dictionaryPath);
+  noInputErrors(data.input,'核对件');
+  const eventRows = await fileRows(eventsPath,consultEvent);
+  if (eventRows.errors.length) {
+    throw new Error('咨询事件 第 ' + eventRows.errors[0].line + ' 行：' + eventRows.errors[0].message);
+  }
+
+  const reports = new Map(data.reports.map((report) => [report.caseId, report]));
+  const inputs = new Map(data.input.values.map((row) => [row.value.caseId, row.value]));
+  const desks = new Map<string, ConsultationDesk>();
+  const rows: unknown[] = [];
+
+  for (const { line, value: event } of eventRows.values) {
+    const desk = desks.get(event.caseId);
+    if (!desk) {
+      const report = reports.get(event.caseId);
+      const input = inputs.get(event.caseId);
+      if (!report || !input) {
+        throw new Error('咨询事件指向不在提交范围的核对件：' + event.caseId);
+      }
+      desks.set(event.caseId, new ConsultationDesk(report, input, dictionaryData));
+    }
+    const revision: AnswerRevision | undefined = desks.get(event.caseId)!.handle(event, line);
+    if (revision) {
+      if (event.type === 'supplement') {
+        throw new Error('补充鉴定事件不应直接产生问句回答');
+      }
+      rows.push({ type: 'answer', line, caseId: event.caseId, turn: event.turn, revision });
+    } else {
+      rows.push({ type: 'evidence', line, caseId: event.caseId,
+        supplementId: event.type === 'supplement' ? event.supplementId : undefined });
+    }
+  }
+
+  const sessions = [...desks.values()].map((desk) => ({ type: 'session', session: desk.session }));
+  return asLines([...rows, ...sessions]);
 }

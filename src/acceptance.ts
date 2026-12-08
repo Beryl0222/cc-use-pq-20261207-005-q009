@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { auditBatch, searchBatch } from './io/workbench.js';
+import { auditBatch, consultBatch, searchBatch } from './io/workbench.js';
 
 const dictionary = 'fixtures/dictionary.json';
 const input = 'fixtures/cases.jsonl';
@@ -21,4 +21,15 @@ const index = JSON.parse(await searchBatch(input,dictionary,'硬玉',
 assert.equal(index.hits[0].caseId,'green-main');
 assert.ok(index.hits[0].matched.includes('@jada'));
 assert.match(index.hits[0].span.text,/翡翠/);
+
+const consultRows = (await consultBatch(
+  'fixtures/consult-cases.jsonl', dictionary, 'fixtures/consult-events.jsonl'
+)).trim().split('\n').map((line) => JSON.parse(line));
+const consultSession = consultRows.find((row) => row.type === 'session').session;
+assert.equal(consultSession.format, 'stone-consult-1');
+const treatmentTurn = consultSession.turns.find((turn: { turn: number }) => turn.turn === 2);
+assert.equal(treatmentTurn.revisions[0].answer.overall, 'gap');
+assert.equal(treatmentTurn.revisions.at(-1).answer.overall, 'confirmed');
+assert.deepEqual(treatmentTurn.revisions.at(-1).evidenceVersions, ['c1', 'c2']);
+assert.ok(consultSession.supplements[0].certificateDigest);
 process.stdout.write(JSON.stringify(header.summary,null,2) + '\n');

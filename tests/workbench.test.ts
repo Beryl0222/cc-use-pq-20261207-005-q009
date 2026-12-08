@@ -11,7 +11,7 @@ import { annotation, score } from '../src/casebook/annotations.js';
 import { PassageIndex } from '../src/casebook/retrieval.js';
 import { regression } from '../src/casebook/regression.js';
 import { vocabularyHealth } from '../src/text/vocabulary.js';
-import { auditBatch, coverageBatch, searchBatch, evaluateBatch, reviewBatch, queueBatch,
+import { auditBatch, consultBatch, coverageBatch, searchBatch, evaluateBatch, reviewBatch, queueBatch,
   regressionBatch } from '../src/io/workbench.js';
 import { main } from '../src/cli.js';
 import { pair, sampleDictionary, lexicon } from './support.js';
@@ -184,6 +184,43 @@ test('工作台绑定同一份合成材料，业务报告与标注和人工决�
   await writeFile(input,asLines([{...row,certificateVersion:'lab-7'}]));
   await assert.rejects(() => reviewBatch(input,dictionaryPath,reviews),/版本/);
   await assert.rejects(() => evaluateBatch(input,dictionaryPath,gold),/版本/);
+});
+
+test('咨询批次按轮次受理问句、补充与澄清，并保留历次修订', async (t) => {
+  const home = await mkdtemp(join(tmpdir(),'stone-consult-'));
+  t.after(() => rm(home,{recursive:true,force:true}));
+  const input = join(home,'cases.jsonl');
+  const events = join(home,'events.jsonl');
+  const output = join(home,'out.jsonl');
+  const dict = 'fixtures/dictionary.json';
+  await writeFile(input,asLines([{
+    caseId:'two',listingVersion:'l1',certificateVersion:'c1',
+    listing:'主石为翡翠。配石为玻璃。',
+    certificate:'主石为翡翠，未见染色。配石为玻璃。'
+  }]));
+  await writeFile(events,asLines([
+    { type:'question',caseId:'two',turn:1,text:'哪一颗能确认没处理' },
+    { type:'supplement',caseId:'two',supplementId:'s1',certificateVersion:'c2',certificate:'配石未见染色。' },
+    { type:'question',caseId:'two',turn:2,text:'这两个都是真的吗' }
+  ]));
+  const rows = (await consultBatch(input,dict,events)).trim().split('\n').map((line) => JSON.parse(line));
+  const answers = rows.filter((row) => row.type === 'answer');
+  const evidence = rows.filter((row) => row.type === 'evidence');
+  const session = rows.find((row) => row.type === 'session').session;
+  assert.equal(evidence.length,1);
+  // 两个问句各产生一次即时回答；补充鉴定不直接产生问句回答，而是为第一轮追加修订。
+  assert.equal(answers.length,2);
+  // 第一轮先 gap，补充鉴定后追加 confirmed 修订，旧修订仍保留。
+  const turnOne = session.turns.find((turn: { turn: number }) => turn.turn === 1);
+  assert.equal(turnOne.revisions[0].answer.overall,'gap');
+  assert.equal(turnOne.revisions.at(-1).answer.overall,'confirmed');
+  assert.deepEqual(turnOne.revisions.at(-1).evidenceVersions,['c1','c2']);
+  assert.ok(session.supplements[0].certificateDigest);
+  await main(['consult','--dictionary',dict,'--input',input,'--events',events,'--output',output]);
+  const written = (await readFile(output,'utf8')).trim().split('\n');
+  assert.equal(written.length,rows.length);
+  await assert.rejects(() => main(['consult','--dictionary',dict,'--input',input,'--events',events,
+    '--query','x']),/参数/);
 });
 
 test('输入合同拒绝字段漂移和错误字节，并保存有效的非 BMP 字符', () => {

@@ -1,0 +1,4 @@
+{"type":"question","caseId":"two-stones","turn":1,"text":"配石的材质呢？"}
+{"type":"question","caseId":"two-stones","turn":2,"text":"哪一颗能确认没处理"}
+{"type":"supplement","caseId":"two-stones","supplementId":"s1","certificateVersion":"c2","certificate":"配石未见染色。"}
+{"type":"clarification","caseId":"two-stones","turn":1,"parts":["accent"]}
